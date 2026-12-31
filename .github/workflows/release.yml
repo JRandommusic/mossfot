@@ -36,6 +36,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          NOTES: >-
+            **Do not install this yet.** Test build: it has only run in the simulator, never on a real FM-1.
+            It is here so the build can be checked.
           TITLE: Mossfot                                  # <- yours
         run: |
           set -euo pipefail
@@ -49,7 +52,7 @@ jobs:
             [[ "$draft" == true ]] || { echo 'Refusing to rebuild a public release'; exit 1; }
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
-              --title "$TITLE $version" --generate-notes "${flags[@]}"
+              --title "$TITLE $version" --notes "$NOTES" "${flags[@]}"
           fi
 
   firmware:
