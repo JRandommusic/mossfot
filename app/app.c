@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Tomas Hepner (JRNDM) */
 /* Mossfot: el jardin, la pantalla y los controles. El sonido esta en eng.h; los dibujos, en art.h. */
-#include <string.h>
 #include "art.h"
 #include "eng.h"
 #define SW 240
@@ -411,9 +410,10 @@ void app_frame(void)
     if (now - tick_at >= TICK) { if (now - tick_at > 1000u) tick_at = now - TICK; while (plat_ms() - tick_at >= TICK) { tick_at += TICK; paso(); } escena(); pie(); }
     ann_tick(now);
 }
+static int distinto(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a != *b; }   /* el compilador del chip no trae string.h */
 int app_expect(const char *w, int *got)
 {
     int i, n = 0; for (i = 0; i < NPL; i++) n += sv.p[i].s >= 0;
-    if (!strcmp(w, "plants")) *got = n; else if (!strcmp(w, "drummer")) *got = G.st == G_DRUM; else if (!strcmp(w, "kit")) *got = (int)(kit * 100 + .5f); else if (!strcmp(w, "water")) *got = sv.p[cur].s < 0 ? -1 : (int)(sv.p[cur].w * 100); else if (!strcmp(w, "beat")) *got = ep.beat; else if (!strcmp(w, "phase")) *got = fase(); else if (!strcmp(w, "storm")) *got = tor; else if (!strcmp(w, "bass")) *got = ep.bass; else if (!strcmp(w, "growth")) *got = (int)(sv.p[cur].g * 10); else if (!strcmp(w, "drift")) *got = fxon[5]; else return 0;
+    if (!distinto(w, "plants")) *got = n; else if (!distinto(w, "drummer")) *got = G.st == G_DRUM; else if (!distinto(w, "kit")) *got = (int)(kit * 100 + .5f); else if (!distinto(w, "water")) *got = sv.p[cur].s < 0 ? -1 : (int)(sv.p[cur].w * 100); else if (!distinto(w, "beat")) *got = ep.beat; else if (!distinto(w, "phase")) *got = fase(); else if (!distinto(w, "storm")) *got = tor; else if (!distinto(w, "bass")) *got = ep.bass; else if (!distinto(w, "growth")) *got = (int)(sv.p[cur].g * 10); else if (!distinto(w, "drift")) *got = fxon[5]; else return 0;
     return 1;
 }
