@@ -45,6 +45,11 @@ static inline float wn(void) { nz ^= nz << 13; nz ^= nz >> 17; nz ^= nz << 5; re
 static inline uint32_t inc(float hz) { return (uint32_t)(hz * 97391.549f); }
 static inline float hz(float m) { return 440.0f * fm_exp2f((m - 69.0f) / 12.0f); }
 static inline float sat(float x) { x = fm_clampf(x, -3.0f, 3.0f); return x * (27.0f + x * x) / (27.0f + 9.0f * x * x); }
+/* tope de salida: recto hasta .7 y recien ahi redondea. Un saturador sobre la mezcla entera hacia que el bajo aplastara todo lo demas */
+#ifndef GSAL
+#define GSAL 4.6f
+#endif
+static inline float tope(float x) { float a = fm_fabsf(x); if (a <= .7f) return x; a = .7f + .28f * sat((a - .7f) * 3.5714f); return x < 0 ? -a : a; }
 typedef struct { float a, b, w, k, d; } svf_t;    /* filtro de estado variable (TPT) */
 static void svf_set(svf_t *s, float f, float q) { s->w = fm_tanf(3.14159265f * fm_minf(f, 19000.0f) / SR); s->k = 1.0f / q; s->d = 1.0f / (1.0f + s->w * (s->w + s->k)); }
 static inline float svf(svf_t *s, float x, float *lp) { float v3 = x - s->b, v1 = s->d * (s->a + s->w * v3), v2 = s->b + s->w * v1; s->a = 2 * v1 - s->a; s->b = 2 * v2 - s->b; *lp = v2; return v1; }
@@ -170,6 +175,9 @@ static void cut(int32_t c, int32_t steps, float v)       /* corchea c del break,
 }
 static void sub_note(float len, float m, float m2) { if (sub.e < .05f) sub.f = hz(m); sub.fto = hz(m); sub.f2 = hz(m2); sub.eto = 1; sub.gk = .0009f; sub.left = (int32_t)len; sub.turn = (int32_t)(len * .45f); }
 static void tone_now(float f0, float f1, float d, float v, float pan, int t) { cmd_t c = {C_TONE, (uint8_t)t, 1, 0, 0, {f0, f1, d, v, pan, 0}}; do_cmd(&c); }
+/* sidechain: el bombo le abre lugar al bajo tocado y apenas al de la base */
+static struct { float g; int32_t t; } sc = {1, 0};
+static void lado(void) { sc.t = 2400; }
 static uint32_t bass_quiet;                  /* muestras desde la ultima nota tocada */
 
 static void seq_step(void)
@@ -180,7 +188,7 @@ static void seq_step(void)
     uint32_t k = sq.k, x = k % 16u, c = k >> 4, y = k % 32u;
     float L = STEP_LEN[sq.beat];
     if (sq.beat == 1) {
-        if (y == 0 || y == 18) { tone_now(92, 46, .17f, .6f, -.1f, 1); es.hits++; }
+        if (y == 0 || y == 18) { tone_now(92, 46, .17f, .6f, -.1f, 1); es.hits++; lado(); }
         if (y == 8 || y == 24) tone_now(240, 120, .16f, .14f, .2f, 1);
     } else if (sq.beat == 2) {
         uint32_t f = c % 16u; int air = f >= 14;
@@ -193,7 +201,7 @@ static void seq_step(void)
             static const uint8_t KS[] = {0, 2, 10, 16, 19, 26, 32, 34, 40, 42, 48, 54, 58};
             static const uint8_t SN[] = {4, 7, 9, 11, 12, 15, 17, 20, 22, 23, 25, 28, 30, 31, 35, 36, 39, 41, 44, 45, 47, 50, 52, 55, 57, 59, 60, 61, 62, 63};
             uint32_t e = c % 8u == 7 && x >= 12 ? 4 : FR[c % 8u][x >> 1] * 2u + (x & 1u), i;
-            for (i = 0; i < sizeof KS; i++) if (KS[i] == e) es.k++;
+            for (i = 0; i < sizeof KS; i++) if (KS[i] == e) { es.k++; lado(); }
             for (i = 0; i < sizeof SN; i++) if (SN[i] == e) es.s++;
             if (!(x & 1u)) es.h++;
         }
@@ -240,7 +248,7 @@ static void eng_panic(void)
 
 static cmd_t pend[48]; static uint32_t npend;
 #define BN 256
-static float drb[BN], bl[BN], br[BN], brs[BN], bvo[BN];           /* mezcla izq, der; envio a la nube; voz */
+static float scb[BN], drb[BN], bl[BN], br[BN], brs[BN], bvo[BN];           /* mezcla izq, der; envio a la nube; voz */
 
 static void eng_block(uint32_t n)
 {
@@ -301,6 +309,7 @@ static void eng_block(uint32_t n)
         }
     /* bajo que se toca */
     if (bs.seen != ep.bass_n) { bs.seen = ep.bass_n; if (ep.bass >= 0) { bs.f = hz((float)ep.bass); if (!ep.bass_leg) { bs.t = 0; bs.gd = 1; } else bs.gd = 1.0f / ((.004f + ep.glide * ep.glide * .22f) * SR); } }
+    for (i = 0; i < n; i++) { if (sc.t > 0) { sc.t--; sc.g -= sc.g * .0057f; } else sc.g += (1 - sc.g) * .0003f; scb[i] = sc.g; }
     if (ep.bass >= 0) bass_quiet = 0; else if (bass_quiet < 1u << 30) bass_quiet += n;
     { static float cf = 60; float tone = ep.tone, base = 220.0f * fm_powf(9.0f, tone);
       if (ep.bass >= 0 || bs.e > 1e-4f) for (i = 0; i < n; i++) {
@@ -308,7 +317,7 @@ static void eng_block(uint32_t n)
         cf += (bs.f - cf) * bs.gd; if (!(i & 31u)) { float c = base + bs.f + base * 1.4f * fm_expf(-(float)bs.t / 7000.0f); bs.c += (c - bs.c) * .3f; svf_set(&bs.lp, bs.c, 1.2f); }
         bs.e += (to - bs.e) * (to == 0 ? .00032f : to < 1 ? .00007f : .0032f); bs.t++; in = inc(cf);
         x = osc(bs.p) * .8f + tri(bs.p) * .35f + saw(bs.s) * tone * tone * .5f; bs.p += in; bs.s += in + (in >> 8);
-        svf(&bs.lp, x, &lp); lp = sat(lp * bs.e * 1.7f) * .108f; bl[i] += lp; br[i] += lp;
+        svf(&bs.lp, x, &lp); lp = sat(lp * bs.e * 1.7f) * .108f * (.32f + .68f * scb[i]); bl[i] += lp; br[i] += lp;
       } }
     /* ritmo: cada semicorchea en su muestra exacta */
     if (ep.beat_go) { ep.beat_go = 0; sq.beat = ep.beat; sq.k = 0; sq.snext = 200; brk.left = 0; snr[0].left = snr[1].left = snr[2].left = 0; es.step = 0; }
@@ -323,7 +332,7 @@ static void eng_block(uint32_t n)
             blpl += (s - blpl) * cu; blpr += (blpl - blpr) * fm_minf(1, cu * 1.6f); b = blpr * .31f;
             if (sub.left > 0) { sub.left--; if (sub.turn > 0 && --sub.turn == 0) sub.fto = sub.f2; if (sub.left < 1200) sub.eto = 0; } else sub.eto = 0;
             sub.f += (sub.fto - sub.f) * .0006f; sub.e += (sub.eto - sub.e) * (sub.eto > 0 ? .00012f : .0002f); sub.p += inc(sub.f);
-            y = sat(osc(sub.p) * sub.e * 1.8f) * .024f; bl[i] += b + y; br[i] += b + y; brs[i] += b * .02f;
+            y = sat(osc(sub.p) * sub.e * 1.8f) * .024f * (.6f + .4f * scb[i]); bl[i] += b + y; br[i] += b + y; brs[i] += b * .02f;
         }
         es.next = (int32_t)sq.snext;
     } else es.next = 0;
@@ -349,7 +358,7 @@ static void eng_block(uint32_t n)
         { float g = .5f * spc * (1 + .8f * wa); bl[i] += v * .34f + el * .3f * spc + l * g; br[i] += v * .34f + el * .3f * spc + r * g; }
       } }
     /* efectos sobre todo */
-    { float len = STEP_LEN[sq.beat] * RATE_MUL[ep.rate]; int32_t L = (int32_t)fm_minf(len, FXN - 2), GL = (int32_t)len, per = (int32_t)fm_clampf(STEP_LEN[sq.beat] * 4, 26460, 36000), dly[3]; float ff = 0;
+    { float len = STEP_LEN[sq.beat] * RATE_MUL[ep.rate]; int32_t L = (int32_t)fm_minf(len, FXN - 2), GL = (int32_t)len, per = (int32_t)fm_clampf(STEP_LEN[sq.beat] * 4, 26460, 36000), dly[3]; float ff = 0; static float fgn = 1;
       for (k = 0; k < 3; k++) { int32_t d = (int32_t)(SR / ep.reso[k]); dly[k] = d > 1023 ? 1023 : d; }
       if (fx.t[FX_ST] > 0 && L != fx.L && L > fx.L) fx.sn = 0;
       if (fx.t[FX_ST] > 0 || fx.g[FX_ST] < .001f) fx.L = L;
@@ -367,8 +376,8 @@ static void eng_block(uint32_t n)
         } else { if (fx.frozen) { fx.frozen = 0; fx.w = 0; } fxb[fx.w] = (int16_t)(fm_clampf(m, -1, 1) * 32000.0f); if (++fx.w >= FXN) fx.w = 0; }
         if (fx.g[FX_RE] > .0005f || fx.cz[0] * fx.cz[0] > 1e-9f) { float x = (a + b) * .055f * fx.g[FX_RE], l = 0, r = 0; for (k = 0; k < 3; k++) { uint32_t p = fx.cp[k]; float o = cmb[k][(p - (uint32_t)dly[k]) & 1023u]; fx.cz[k] += (o - fx.cz[k]) * .42f; cmb[k][p] = x + fx.cz[k] * .972f; fx.cp[k] = (p + 1) & 1023u; l += o * (k == 2 ? .5f : 1); r += o * (k == 1 ? .5f : 1); } a = a * (1 - .5f * fx.g[FX_RE]) + l * .8f; b = b * (1 - .5f * fx.g[FX_RE]) + r * .8f; }
         { static const float GP[8] = {1, 0, 1, 1, 0, 1, 0, .6f}; if (GL < 1) GL = 1; fx.ge += (GP[(fx.gn / GL) & 7] - fx.ge) * .0022f; fx.gn++; v = 1 - fx.g[FX_GA] * .92f * (1 - fx.ge); a *= v; b *= v; }
-        if (!(i & 15u)) { float q; ff = fm_fabsf(fx.f); q = 1.0f / (1.25f - .35f * ff); svf_set(&fx.fl, fx.f < 0 ? 16000.0f * fm_powf(.014f, ff) : 26.0f * fm_powf(110.0f, ff), q); fx.fr.w = fx.fl.w; fx.fr.k = fx.fl.k; fx.fr.d = fx.fl.d; }
-        if (ff > .004f) { float l1, l2, m1, m2, mx = fm_minf(1, ff * 18); m1 = svf(&fx.fl, a, &l1); m2 = svf(&fx.fr, b, &l2); if (fx.f < 0) { a += (l1 - a) * mx; b += (l2 - b) * mx; } else { a += -(fx.fl.k * m1 + l1) * mx; b += -(fx.fr.k * m2 + l2) * mx; } }
-        { float d = 1 - .6f * fx.g[FX_WA]; (void)d; bl[i] = sat(a * 4.6f); br[i] = sat(b * 4.6f); }
+        if (!(i & 15u)) { float q; ff = fm_fabsf(fx.f); float rq = fm_minf(1, ff * 3); fgn = 1 - .3f * rq; q = 1.0f / (1.25f - 1.03f * rq); svf_set(&fx.fl, fx.f < 0 ? 16000.0f * fm_powf(.014f, ff) : 26.0f * fm_powf(110.0f, ff), q); fx.fr.w = fx.fl.w; fx.fr.k = fx.fl.k; fx.fr.d = fx.fl.d; }
+        if (ff > .004f) { float l1, l2, m1, m2, mx = fm_minf(1, ff * 18), fa_ = a * fgn, fb_ = b * fgn; m1 = svf(&fx.fl, fa_, &l1); m2 = svf(&fx.fr, fb_, &l2); if (fx.f < 0) { a += (l1 - a) * mx; b += (l2 - b) * mx; } else { a += (fa_ - fx.fl.k * m1 - l1 - a) * mx; b += (fb_ - fx.fr.k * m2 - l2 - b) * mx; } }
+        { float d = 1 - .6f * fx.g[FX_WA]; (void)d; bl[i] = tope(a * GSAL); br[i] = tope(b * GSAL); }
       } }
 }

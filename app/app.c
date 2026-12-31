@@ -4,7 +4,7 @@
 #include "art.h"
 #include "eng.h"
 #define SW 240
-#define SH 205
+#define SH 217
 #define TICK 83u                             /* ms por paso del jardin */
 
 /* ---------------------------------------------------------------- estado --- */
@@ -66,13 +66,19 @@ static float silaba(float in, float d, int n, int a, int b, int c, float v)
     eng_cmd(m); return in + d * .92f;
 }
 enum { SG_CORTA, SG_LARGA, SG_QUEJA, SG_ZZZ };
+static int salta(int j) { static const int8_t P[6] = {-3, -2, -1, 1, 2, 3}; int p = P[ri(6)], k = j + p; return k < 0 || k > 7 ? j - p : k; }
 static void canta(int k)
 {
-    float f; if (T < boca) return; f = ep.beat ? grid(4) : .08f;
-    if (k == SG_CORTA) { f = silaba(f, 1.6f, 1, 1, 1, 1, .42f); f = silaba(f, 2.4f, 2, 2, 1, 1, .42f); }
-    else if (k == SG_QUEJA) f = silaba(f, 2.4f, 2, 3, 2, 2, .42f);
-    else if (k == SG_ZZZ) f = silaba(f, 2.6f, 1, 0, 0, 0, .08f);
-    else { f = silaba(f, 2, 1, 0, 0, 0, .42f) + .35f; f = silaba(f, 2.6f, 2, 2, 3, 3, .42f) + .35f; f = silaba(f, 1.8f, 1, 2, 2, 2, .42f) + .35f; f = silaba(f, 3.6f, 3, 4, 3, 1, .42f); }
+    /* cada canto se inventa en el momento: silabas, notas, duraciones y respiros. Nunca arranca dos veces seguidas en la misma nota */
+    static int ulj = -1; int n = k == SG_LARGA ? 3 + ri(4) : k == SG_CORTA ? 1 + ri(3) : 1, s, j; float f; if (T < boca) return; f = ep.beat ? grid(4) : .08f;
+    do j = k == SG_ZZZ ? ri(3) : k == SG_QUEJA ? 2 + ri(4) : ri(6); while (j == ulj);
+    ulj = j;
+    for (s = 0; s < n; s++) {
+        int fin = s == n - 1, q[3], i, m; float r = rf(), d; m = k == SG_ZZZ ? 1 : k == SG_QUEJA ? 2 + ri(2) : fin ? 1 + ri(3) : r < .5f ? 1 : r < .85f ? 2 : 3;
+        q[0] = q[1] = q[2] = j; for (i = 1; i < m; i++) { j = k == SG_QUEJA ? (j > 0 ? j - 1 : 0) : salta(j); q[i] = j; }
+        d = k == SG_ZZZ ? 2.2f + rf() : k == SG_QUEJA ? 2 + rf() : fin ? 2.4f + rf() * 1.6f : m == 1 && rf() < .4f ? .8f + rf() * .5f : 1.3f + rf() * 1.4f;
+        f = silaba(f, d, m, q[0], q[1], q[2], k == SG_ZZZ ? .08f : .42f); if (k == SG_LARGA && !fin) f += rf() < .3f ? .7f : rf() * .35f; j = salta(j);
+    }
     boca = T + f;
 }
 static void efecto(int k, int on, float in) { cmd_t c = {C_FX, (uint8_t)k, 0, 0, (int32_t)(in * SR), {on ? 1.0f : 0.0f}}; const int8_t *S = ESC[fase()];
@@ -234,21 +240,22 @@ static uint16_t c565(uint32_t c) { return RGB(c >> 16 & 255u, c >> 8 & 255u, c &
 static uint32_t mez(uint32_t a, uint32_t b, float t) { int i; uint32_t o = 0, k = (uint32_t)(fm_clampf(t, 0, 1) * 256.0f); for (i = 0; i < 24; i += 8) o |= (((a >> i & 255u) * (256u - k) + (b >> i & 255u) * k) >> 8) << i; return o; }
 static uint32_t mul(uint32_t a, uint32_t b) { int i; uint32_t o = 0; for (i = 0; i < 24; i += 8) o |= ((a >> i & 255u) * (b >> i & 255u) / 255u) << i; return o; }
 static void mk_lut(uint32_t luzc, uint32_t mix, float t) { uint32_t i; for (i = 0; i < sizeof ART_PAL / 4; i++) lut[i] = c565(mul(t > 0 ? mez(ART_PAL[i], mix, t) : ART_PAL[i], luzc)); }
-static void px(int x, int y, uint32_t c, int w, int h) { uint16_t k = c565(c); int i, j; for (j = y < 0 ? 0 : y; j < y + h && j < SH; j++) for (i = x < 0 ? 0 : x; i < x + w && i < SW; i++) cv_px[j * SW + i] = k; }
+static int alza;                             /* el jardin se dibuja 10 filas mas arriba, para que entre la tierra */
+static void px(int x, int y, uint32_t c, int w, int h) { uint16_t k = c565(c); int i, j; y -= alza; for (j = y < 0 ? 0 : y; j < y + h && j < SH; j++) for (i = x < 0 ? 0 : x; i < x + w && i < SW; i++) cv_px[j * SW + i] = k; }
 static uint32_t lz;                          /* luz de la hora: los dibujos hechos a mano tambien la reciben */
 static void pl(int x, int y, uint32_t c, int w, int h) { px(x, y, mul(c, lz), w, h); }
 static void mezcla(int y, int x0, int x1, uint16_t c, uint32_t a)   /* a 0..32 sobre lo que hay */
-{ uint32_t s = (c | (uint32_t)c << 16) & 0x07E0F81Fu; int x; if (y < 0 || y >= SH) return; if (x0 < 0) x0 = 0; if (x1 > SW) x1 = SW; for (x = x0; x < x1; x++) { uint32_t d = cv_px[y * SW + x]; d = (d | d << 16) & 0x07E0F81Fu; d = (d + (((s - d) * a) >> 5)) & 0x07E0F81Fu; cv_px[y * SW + x] = (uint16_t)(d | d >> 16); } }
+{ uint32_t s = (c | (uint32_t)c << 16) & 0x07E0F81Fu; int x; y -= alza; if (y < 0 || y >= SH) return; if (x0 < 0) x0 = 0; if (x1 > SW) x1 = SW; for (x = x0; x < x1; x++) { uint32_t d = cv_px[y * SW + x]; d = (d | d << 16) & 0x07E0F81Fu; d = (d + (((s - d) * a) >> 5)) & 0x07E0F81Fu; cv_px[y * SW + x] = (uint16_t)(d | d >> 16); } }
 static void ell(float cx, float cy, float rx, float ry, uint32_t c, uint32_t a) { int y, r = (int)ry + 1; uint16_t k = c565(c); for (y = -r; y <= r; y++) { float q = 1 - (float)(y * y) / (ry * ry); int w; if (q < 0) continue; w = iround(rx * fm_sqrtf(q)); mezcla(iround(cy) + y, iround(cx) - w, iround(cx) + w + 1, k, a); } }
-static int suelo = SH;                       /* los dibujos se cortan en esta fila: lo de abajo sigue bajo tierra */
+static int suelo = 999;                      /* los dibujos se cortan en esta fila: lo de abajo sigue bajo tierra */
 static void spr(int id, int x, int y, int flip)
 {
     const spr_t *s = &ART[id]; const uint8_t *p = ART_PX + s->o; int r;
-    for (r = 0; r < s->n; r++) { int cx = 0, yy = y + s->y0 + r; uint16_t *row = cv_px + yy * SW; int in = yy >= 0 && yy < suelo;
+    for (r = 0; r < s->n; r++) { int cx = 0, yy = y + s->y0 + r - alza; uint16_t *row = cv_px + yy * SW; int in = yy >= 0 && yy < SH && yy + alza < suelo;
         for (;;) { int sk = *p++, n = *p++, i; if (sk == 255) break; cx += sk; if (in) for (i = 0; i < n; i++) { int xx = flip ? x + s->w - 1 - cx - i : x + cx + i; if (xx >= 0 && xx < SW) row[xx] = lut[p[i]]; } p += n; cx += n; } }
 }
 static int nativo;                           /* 1: la escena, en RGB565 comun; se da vuelta para la pantalla al final */
-static void letras(const char *s, int x, int y, uint32_t c) { for (; *s; s++, x += 8) if (*s >= 'A' && *s <= 'Z') { int j, i; for (j = 0; j < 5; j++) for (i = 0; i < 3; i++) if (LET[*s - 'A'][j] >> (2 - i) & 1) { uint16_t k = c565(c); int u, v; for (v = 0; v < 2; v++) for (u = 0; u < 2; u++) if (!nativo) cv_pset(x + i * 2 + u, y + j * 2 + v, k); else if (x + i * 2 + u >= 0 && x + i * 2 + u < SW && y + j * 2 + v >= 0) cv_px[(y + j * 2 + v) * SW + x + i * 2 + u] = k; } } }
+static void letras(const char *s, int x, int y, uint32_t c) { if (nativo) y -= alza; for (; *s; s++, x += 8) if (*s >= 'A' && *s <= 'Z') { int j, i; for (j = 0; j < 5; j++) for (i = 0; i < 3; i++) if (LET[*s - 'A'][j] >> (2 - i) & 1) { uint16_t k = c565(c); int u, v; for (v = 0; v < 2; v++) for (u = 0; u < 2; u++) if (!nativo) cv_pset(x + i * 2 + u, y + j * 2 + v, k); else if (x + i * 2 + u >= 0 && x + i * 2 + u < SW && y + j * 2 + v >= 0) cv_px[(y + j * 2 + v) * SW + x + i * 2 + u] = k; } } }
 static void luz(float h, uint32_t c[5], uint32_t *m) { int i = 0, j; float t; while (i < 6 && CLAVE[i + 1].h < h) i++; t = fm_clampf((h - CLAVE[i].h) / (CLAVE[i + 1].h - CLAVE[i].h), 0, 1); for (j = 0; j < 5; j++) c[j] = mez(CLAVE[i].c[j], CLAVE[i + 1].c[j], t); *m = mez(CLAVE[i].m, CLAVE[i + 1].m, t); }
 
 static void cielo(const uint32_t c[5])
@@ -289,7 +296,7 @@ static void la_bateria(void)
 {
     float e = 1 - (1 - kit) * (1 - kit), m = mn(1, kit * 3); int h = iround(e * 46);
     ell(KX, KY + 1, 40 * m, 4, mul(0x3B2A30, lz), 32); ell(KX, KY, 38 * m, 3, mul(0x6B4A44, lz), 32);
-    if (h > 0) { suelo = KY + 3; spr(A_k_00 + (tq[0] > 0) * 2 + (tq[2] > 0), KX - 42 + (kit < 1 ? (tk & 1u ? 1 : -1) : 0), KY + 3 - h, 0); suelo = SH; }
+    if (h > 0) { suelo = KY + 3; spr(A_k_00 + (tq[0] > 0) * 2 + (tq[2] > 0), KX - 42 + (kit < 1 ? (tk & 1u ? 1 : -1) : 0), KY + 3 - h, 0); suelo = 999; }
 }
 static void nubecita(void)
 {
@@ -303,7 +310,7 @@ static void bicho(int id, float x, float y, int d) { spr(id, iround(x) - 13, iro
 static void escena(void)
 {
     uint32_t c[5], m; int h = hay(), i, j, k, o[NPL + 3], n = 0; float oy[NPL + 3];
-    cv_begin(SW, SH, 0); nativo = 1; luz(sv.hora, c, &m); cielo(c); nubes(c);
+    cv_begin(SW, SH, 0); nativo = 1; luz(sv.hora, c, &m); cielo(c); nubes(c); alza = 10;
     lz = mez(m, mez(m, 0x5D6F8C, .7f), nub * .6f); mk_lut(lz, 0, 0); spr(A_back, 0, 0, 0);
     if (h & H_BUHO) bicho(A_c_buho0 + (vb > 0 || tk % 50u < 3), 45, 57, 1); else if (h & H_PAJ) bicho(A_c_pajaro0 + (vp > 0 && (tk & 2u)), 45, 57, 1);
     if (golpe > 0) { ell(40, 90, 7, 7, mul(0x5D5364, lz), 32); ell(40, 90, 3, 3, mul(0xB597CF, lz), 32); }
@@ -321,6 +328,7 @@ static void escena(void)
     if (fase() == 3) for (i = 0; i < NPL; i++) if (sv.p[i].s == 0 && sv.p[i].g >= 2 && sv.p[i].w > .1f) ell((float)PL[i].x + 4, (float)PL[i].y - sv.p[i].g * 7, 13, 14, 0xC9B4EC, 6);
     for (i = 0; i < (int)nmo; i++) k = mo[i].t > 14 ? 2 : 1, px(iround(mo[i].x + fm_sinf((float)mo[i].t * .3f) * 2), iround(mo[i].y), mo[i].c, k, k);
     if (h & H_LUCI) for (i = 0; i < 16; i++) if ((tk + (uint32_t)i * 13) % 50u < 34) { float a = (float)(tk % 34907u) * .018f + (float)i * 2.1f; k = i % 4 ? 1 : 2; px(iround(120 + fm_sinf(a * 1.3f + (float)i) * 96), iround(104 + fm_cosf(a + (float)i * 1.7f) * 48), i % 3 ? 0xF0D27A : 0xF6E2A0, k, k); }
+    alza = 0;
     for (i = 0; i < (int)ndr; i++) px(dr[i].x, dr[i].y, 0x7FB3C4, 1, 5);
     letras(FAN[fase()], 14, 10, 0xF6E8C8); nativo = 0;
     for (i = 0; i < SW * SH; i++) cv_px[i] = (uint16_t)(cv_px[i] << 8 | cv_px[i] >> 8);
@@ -332,11 +340,11 @@ void app_say(const char *a, const char *b) { (void)b; aviso(a, -1); if (ann_on()
 static void barra(int x, int y, int w, float v, uint32_t c) { cv_rect(x, y, w, 4, c565(0x2C454B)); if (v > 0) cv_rect(x, y, iround((float)w * mn(v, 1)), 4, c565(c)); }
 static void pie(void)                        /* la franja de abajo: la planta elegida, o lo que se acaba de tocar */
 {
-    plant_t *p = &sv.p[cur]; cv_begin(SW, 35, c565(0x141F29));
-    if (plat_ms() < ms.until) { letras(ms.a, 14, 8, 0xF6E2A0); if (ms.bar >= 0) barra(120, 11, 106, (float)ms.bar / 100, 0xE6C04F); }
-    else { letras(p->s < 0 ? "EMPTY" : SPN[p->s], 14, 8, 0xEFE3C6);
-        if (p->s >= 0) { int dry = p->w < .12f; barra(112, 7, 48, p->w, 0x7FB3C4); barra(112, 14, 48, p->g / 4, 0xA9BF67); letras(dry ? "DRY" : p->g >= 4 ? "FULL" : "GROWING", 170, 8, dry ? 0xE8927A : 0xA9BF67); }
-        else letras(SPN[sp], 226 - 8 * (int)(sp == 0 ? 10 : sp == 1 || sp == 3 || sp == 4 ? 6 : 4), 8, 0x5C8B52); }
+    plant_t *p = &sv.p[cur]; cv_begin(SW, 240 - SH, c565(0x141F29));
+    if (plat_ms() < ms.until) { letras(ms.a, 14, 6, 0xF6E2A0); if (ms.bar >= 0) barra(120, 9, 106, (float)ms.bar / 100, 0xE6C04F); }
+    else { letras(p->s < 0 ? "EMPTY" : SPN[p->s], 14, 6, 0xEFE3C6);
+        if (p->s >= 0) { int dry = p->w < .12f; barra(112, 6, 48, p->w, 0x7FB3C4); barra(112, 13, 48, p->g / 4, 0xA9BF67); letras(dry ? "DRY" : p->g >= 4 ? "FULL" : "GROWING", 170, 6, dry ? 0xE8927A : 0xA9BF67); }
+        else letras(SPN[sp], 226 - 8 * (int)(sp == 0 ? 10 : sp == 1 || sp == 3 || sp == 4 ? 6 : 4), 6, 0x5C8B52); }
     cv_blit(0, SH);
 }
 
@@ -364,7 +372,7 @@ static void input(void)
     if (dn_ >> B_SAVE & 1u) used = 0;
     if ((up >> B_SAVE & 1u) && !used) app_say(plat_store_save(OBJ_GARDEN, &sv, sizeof sv) == 0 ? "SAVED" : "NOT SAVED", "");
     if (dn_ >> B_ARP & 1u) { if (sv.p[cur].s < 0) app_say("EMPTY", ""); else { pide(cur); despierta(); app_say("WATER", ""); } }
-    if (dn_ >> B_SEQ & 1u) { despierta(); canta(SG_LARGA); app_say("SING", ""); }
+    if (dn_ >> B_SEQ & 1u) { rs ^= now * 2654435761u; if (!rs) rs = 1; despierta(); canta(SG_LARGA); app_say("SING", ""); }
     if (dn_ >> B_PLAY & 1u) { ep.beat = (uint8_t)((ep.beat + 1) % 3); ep.beat_go = 1; despierta(); app_say(BE[ep.beat], ""); }
     if (dn_ >> B_REC & 1u) { despierta(); if (tor < 0) tor = 0; else if (tor >= FI) tor = (int)(LL * nub * .8f); else if (tor >= LL) { tor = LL + 1; ep.rain = 1; } app_say("RAIN", ""); }
     if (dn_ >> B_OCTDN & 1u) { oct = oct > -1 ? oct - 1 : -1; if (nbk) bajo(1); aviso("OCTAVE", (oct + 1) * 33); }

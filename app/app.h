@@ -6,7 +6,7 @@
 #define APP_NAME "MOSSFOT"
 #define APP_SPLASH_RGB RGB(139, 171, 89)
 #define APP_BLOCK 256u
-#define APP_CANVAS_PX (240u * 205u)      /* la escena entera se compone de una vez */
+#define APP_CANVAS_PX (240u * 217u)      /* la escena entera se compone de una vez */
 enum { OBJ_GARDEN, OBJ_PANEL, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u}
 void app_init(void);
