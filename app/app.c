@@ -240,7 +240,7 @@ static uint16_t c565(uint32_t c) { return RGB(c >> 16 & 255u, c >> 8 & 255u, c &
 static uint32_t mez(uint32_t a, uint32_t b, float t) { int i; uint32_t o = 0, k = (uint32_t)(fm_clampf(t, 0, 1) * 256.0f); for (i = 0; i < 24; i += 8) o |= (((a >> i & 255u) * (256u - k) + (b >> i & 255u) * k) >> 8) << i; return o; }
 static uint32_t mul(uint32_t a, uint32_t b) { int i; uint32_t o = 0; for (i = 0; i < 24; i += 8) o |= ((a >> i & 255u) * (b >> i & 255u) / 255u) << i; return o; }
 static void mk_lut(uint32_t luzc, uint32_t mix, float t) { uint32_t i; for (i = 0; i < sizeof ART_PAL / 4; i++) lut[i] = c565(mul(t > 0 ? mez(ART_PAL[i], mix, t) : ART_PAL[i], luzc)); }
-static int alza;                             /* el jardin se dibuja 10 filas mas arriba, para que entre la tierra */
+static int alza;                             /* el jardin se dibuja 4 filas mas arriba, para que entre la tierra */
 static void px(int x, int y, uint32_t c, int w, int h) { uint16_t k = c565(c); int i, j; y -= alza; for (j = y < 0 ? 0 : y; j < y + h && j < SH; j++) for (i = x < 0 ? 0 : x; i < x + w && i < SW; i++) cv_px[j * SW + i] = k; }
 static uint32_t lz;                          /* luz de la hora: los dibujos hechos a mano tambien la reciben */
 static void pl(int x, int y, uint32_t c, int w, int h) { px(x, y, mul(c, lz), w, h); }
@@ -310,7 +310,7 @@ static void bicho(int id, float x, float y, int d) { spr(id, iround(x) - 13, iro
 static void escena(void)
 {
     uint32_t c[5], m; int h = hay(), i, j, k, o[NPL + 3], n = 0; float oy[NPL + 3];
-    cv_begin(SW, SH, 0); nativo = 1; luz(sv.hora, c, &m); cielo(c); nubes(c); alza = 10;
+    cv_begin(SW, SH, 0); nativo = 1; luz(sv.hora, c, &m); cielo(c); nubes(c); alza = 4;
     lz = mez(m, mez(m, 0x5D6F8C, .7f), nub * .6f); mk_lut(lz, 0, 0); spr(A_back, 0, 0, 0);
     if (h & H_BUHO) bicho(A_c_buho0 + (vb > 0 || tk % 50u < 3), 45, 57, 1); else if (h & H_PAJ) bicho(A_c_pajaro0 + (vp > 0 && (tk & 2u)), 45, 57, 1);
     if (golpe > 0) { ell(40, 90, 7, 7, mul(0x5D5364, lz), 32); ell(40, 90, 3, 3, mul(0xB597CF, lz), 32); }
