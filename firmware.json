@@ -7,8 +7,8 @@
   "tagline": "a small garden that plays itself",
   "description": "A generative ambient garden. Plant, water and listen: every plant plays its own part, Mossfot waters and sings, and day, night and rain change the music. Keys play a bass; live effects and a soft jungle break sit on top.",
   "tags": ["generative", "synth"],
-  "install": "https://jrndm.com/mossfot",
-  "site": "https://jrndm.com/mossfot",
+  "install": "https://jrndm.com/fm1/",
+  "site": "https://jrndm.com/fm1/",
   "source": "https://github.com/JRandommusic/mossfot",
   "screenshot": "docs/screen.png",
   "hardware": {
