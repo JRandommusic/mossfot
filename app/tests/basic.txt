@@ -1,0 +1,72 @@
+# planta, riego, ritmo, lluvia, guardado
+wait 600
+expect plants 0
+shot vacio.png
+tap HOME
+wait 50
+expect plants 1
+turn SELECT 1
+turn ALGO 1
+tap HOME
+turn SELECT 1
+turn ALGO 1
+tap HOME
+turn SELECT 1
+turn ALGO 1
+tap HOME
+turn SELECT 1
+turn ALGO 1
+tap HOME
+wait 50
+expect plants 5
+tap HOME
+wait 50
+expect plants 5
+wait 30000
+shot crecen.png
+wav jardin.wav
+wait 20000
+tap PLAY
+tap PLAY
+wait 50
+expect beat 2
+wait 14000
+key 5 down
+wait 50
+expect bass 34
+wait 900
+key 5 up
+wait 50
+expect bass -1
+wait 6000
+shot jungle.png
+tap REC
+wait 6000
+shot lluvia.png
+wait 6000
+wavstop
+tap SAVE
+wait 100
+expect store_writes 1
+reboot
+wait 800
+expect plants 5
+# HOME: plantar y sacar no dependen del milisegundo
+turn SELECT 1
+wait 1
+press HOME
+wait 731
+release HOME
+wait 40
+expect plants 4
+tap HOME
+wait 41
+expect plants 5
+press HOME
+wait 730
+release HOME
+wait 41
+expect plants 4
+tap HOME
+wait 40
+expect plants 5

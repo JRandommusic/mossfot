@@ -1,0 +1,61 @@
+wait 400
+tap HOME
+turn SELECT 1
+turn ALGO 4
+tap HOME
+turn SELECT 1
+turn ALGO 3
+tap HOME
+wait 20000
+tap PLAY
+tap PLAY
+wait 4000
+wav fx.wav
+wait 3000
+press FX
+wait 2500
+release FX
+wait 1500
+press SEL
+wait 2500
+release SEL
+wait 1500
+tap ENV
+wait 3000
+tap ENV
+wait 1500
+press LFO
+wait 3000
+release LFO
+wait 2000
+tap EDIT
+wait 2500
+tap EDIT
+turn K1 -11
+wait 2000
+turn K1 22
+wait 2000
+turn K1 -11
+tap GLO
+expect drift 1
+wait 20000
+tap FX
+tap SEL
+tap ENV
+tap LFO
+tap EDIT
+tap REC
+key 3 down
+wait 8000
+key 3 up
+wait 6000
+wavstop
+wait 200
+turn PRESET 1
+wait 12000
+turn PRESET 1
+wait 12000
+shot noche.png
+turn K3 5
+wait 100
+shot perilla.png

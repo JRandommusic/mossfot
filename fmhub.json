@@ -1,0 +1,11 @@
+{
+  "what": "A tiny generative garden. Plant, water and watch it grow: every plant adds its own soft sound. Mossfot, the gardener, waters and sings. Day and night, rain, a gentle jungle break, tape-style effects and a bass you play on the keys.",
+  "displayname": "Mossfot",
+  "author": "JRNDM",
+  "kinds": [
+    "synth"
+  ],
+  "image": "docs/screen.png",
+  "color": "#8BAB59",
+  "sounds": "CC0: Virtuosity Drums by Versilian Studios"
+}

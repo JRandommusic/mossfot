@@ -1,0 +1,17 @@
+name = "MOSSFOT"
+title = "Mossfot"
+id_prefix = "FM-1_67"
+usb_manufacturer = "JRNDM"
+usb_product = "Mossfot FM-1"
+o2 = []
+words = "words.tsv"
+tagline = "a small garden that plays itself"
+repo = "https://github.com/JRandommusic/mossfot"
+licence = "GPL-3.0-only"
+credits = "Built on fm1-base and felucca-bsp. Drums: Virtuosity Drums by Versilian Studios (CC0)."
+author = "JRNDM"
+description = "A generative ambient garden. Plant, water and listen: every plant plays its own part, Mossfot waters and sings, and day, night and rain change the music. Keys play a bass; live effects and a soft jungle break sit on top."
+tags = ["generative", "synth"]
+install = "https://jrndm.com/mossfot"
+site = "https://jrndm.com/mossfot"
+screenshot = "docs/screen.png"
