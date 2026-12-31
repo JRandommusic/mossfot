@@ -11,8 +11,8 @@
 typedef struct { int8_t s; uint8_t rsv[3]; float g, w; } plant_t;      /* especie -1 vacio, crecimiento 0..4, agua 0..1 */
 #define MAGIC 0x4D4F5331u
 static struct { uint32_t magic; plant_t p[NPL]; float hora; uint8_t knob[8]; } sv;
-enum { K_FILT, K_RATE, K_SNARE, K_SPACE, K_TONE, K_GLIDE, K_PITCH, K_ECHO, NK };
-static const char *const KN[NK] = {"FILTER", "RATE", "SNARE", "SPACE", "BASS", "GLIDE", "PITCH", "--"};
+enum { K_FILT, K_RATE, K_SNARE, K_SPACE, K_TONE, K_GLIDE, K_PITCH, K_DRIVE, NK };
+static const char *const KN[NK] = {"FILTER", "RATE", "SNARE", "SPACE", "BASS", "GLIDE", "PITCH", "DRIVE"};
 static const char *const SPN[5] = {"BELLFLOWER", "BAMBOO", "FERN", "CACTUS", "WILLOW"};
 static const char *const FAN[4] = {"DAWN", "DAY", "DUSK", "NIGHT"};
 static const float DRY[5] = {.012f, .013f, .013f, .004f, .01f}, PER[5] = {15, 10, 22, 18, 27};
@@ -72,7 +72,7 @@ static void canta(int k)
 static void efecto(int k, int on, float in) { cmd_t c = {C_FX, (uint8_t)k, 0, 0, (int32_t)(in * SR), {on ? 1.0f : 0.0f}}; const int8_t *S = ESC[fase()];
     if (k == FX_RE && on) { ep.reso[0] = hz((float)(48 + S[0])); ep.reso[1] = hz((float)(48 + S[2])); ep.reso[2] = hz((float)(60 + S[3])); } eng_cmd(c); }
 static float filtro(void) { float v = (float)sv.knob[K_FILT] - 50; return fm_fabsf(v) < 5 ? 0 : (v < 0 ? v + 5 : v - 5) / 45.0f; }
-static void perillas(void) { ep.filt = filtro(); ep.rate = (uint8_t)(sv.knob[K_RATE] / 20 > 4 ? 4 : sv.knob[K_RATE] / 20); ep.sdec = (float)sv.knob[K_SNARE] / 100; ep.space = (float)sv.knob[K_SPACE] / 100; ep.tone = (float)sv.knob[K_TONE] / 100; ep.glide = (float)sv.knob[K_GLIDE] / 100; }
+static void perillas(void) { ep.drive = .36f + .64f * (float)sv.knob[K_DRIVE] / 100; ep.filt = filtro(); ep.rate = (uint8_t)(sv.knob[K_RATE] / 20 > 4 ? 4 : sv.knob[K_RATE] / 20); ep.sdec = (float)sv.knob[K_SNARE] / 100; ep.space = (float)sv.knob[K_SPACE] / 100; ep.tone = (float)sv.knob[K_TONE] / 100; ep.glide = (float)sv.knob[K_GLIDE] / 100; }
 
 /* ------------------------------------------------------------- el jardin --- */
 static void mota(float x, float y, float v, int t, uint32_t c) { if (nmo < 40) { mo[nmo].x = x; mo[nmo].y = y; mo[nmo].v = v; mo[nmo].t = t; mo[nmo].c = c; nmo++; } }

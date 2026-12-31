@@ -16,7 +16,7 @@ A generative ambient garden for the M-VAVE FM-1. By JRNDM. GPL-3.0-only.
 | REC | Rain |
 | FX SEL ENV LFO EDIT GLO | Stutter, scratch, resonate, wash, gate, drift. Tap to latch, hold to play |
 | KNOB 1-4 | Filter, rate, snare decay, space |
-| SAVE + KNOB 1-3 | Bass tone, glide, voice pitch |
+| SAVE + KNOB 1-4 | Bass tone, glide, voice pitch, drum drive |
 | SAVE | Save the garden |
 | Keys, OCT- OCT+ | Bass. Lit keys are in the current scale |
 

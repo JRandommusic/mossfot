@@ -12,14 +12,14 @@ enum { C_PLANT, C_TONE, C_SYL, C_FX, C_THUNDER, C_POUR };
 typedef struct { uint8_t op, a, b, n; int32_t in; float v[6]; } cmd_t;
 enum { FX_ST, FX_SC, FX_RE, FX_WA, FX_GA, NFX };
 static volatile struct {
-    float filt, space, sdec, tone, glide;    /* filt -1..1, los demas 0..1 */
+    float filt, space, sdec, tone, glide, drive;    /* filt -1..1, los demas 0..1 */
     float rain, plants;                      /* 0..1 */
     float reso[3];                           /* notas del resonador, Hz */
     uint8_t rate, beat, beat_go;             /* beat 0 nada, 1 lento, 2 jungle; beat_go: arranca de nuevo */
     int8_t bass;                             /* nota MIDI del bajo que se toca, -1 ninguna */
     uint8_t bass_leg;                        /* ligada con la anterior */
     uint32_t bass_n;                         /* cambia con cada nota */
-} ep = {.space = 0.6f, .sdec = 0.45f, .tone = 0.25f, .glide = 0.35f, .rate = 2, .bass = -1, .reso = {130.8f, 164.8f, 440.0f}};
+} ep = {.space = 0.6f, .sdec = 0.45f, .tone = 0.25f, .drive = 0.68f, .glide = 0.35f, .rate = 2, .bass = -1, .reso = {130.8f, 164.8f, 440.0f}};
 static volatile struct { uint32_t hits, step, sing; int32_t next; } es;   /* lo que el motor le cuenta a la app */
 
 #define NCMD 64u
@@ -55,7 +55,7 @@ static struct { uint32_t p, q, i, j; float ix, ixk, e, ak, dk, l, r; int32_t at;
 /* especie: relacion FM, indice, nota base, duracion, volumen */
 static const struct { float r, q, d, l; } SPV[5] = {{3.5f, .9f, 4.8f, .075f}, {4, .35f, 1.7f, .11f}, {1, .4f, 9, .06f}, {2, .4f, 2.4f, .07f}, {1, .6f, 11, .15f}};
 #define NTV 8
-static struct { uint32_t p, i, am, ai; float ik, f, e, ak, dk, l, r; int32_t at; uint8_t on, tri; } tv[NTV];
+static struct { uint32_t p, i, am, ai; float ik, f, e, ak, dk, l, r; int32_t at; uint8_t on, tri, dr; } tv[NTV];
 
 static const float VOW[4][4] = {{820, 1250, 2750, 3900}, {520, 900, 2700, 3800}, {380, 820, 2600, 3700}, {340, 2250, 3000, 4100}};
 static const float VW[4] = {1.0f, .75f, .3f, .16f}, VQ[4] = {6, 9, 11, 12};
@@ -78,7 +78,7 @@ static void do_cmd(const cmd_t *c)
         pv[b].l = SPV[c->a].l * c->v[1] * (1 - .5f * (pan + 1) * .8f); pv[b].r = SPV[c->a].l * c->v[1] * (.2f + .5f * (pan + 1) * .8f);
     } else if (c->op == C_TONE) {            /* a: triangulo; v: f0, f1, duracion, volumen, pan, modulacion Hz */
         for (i = 0; i < NTV; i++) { if (!tv[i].on) { b = i; break; } if (tv[i].e < tv[b].e) b = i; }
-        { float n = c->v[2] * SR; tv[b].on = 1; tv[b].tri = c->a; tv[b].p = tv[b].am = 0; tv[b].f = c->v[0]; tv[b].ik = fm_expf(fm_logf(c->v[1] / c->v[0]) / n * 32.0f);
+        { float n = c->v[2] * SR; tv[b].on = 1; tv[b].tri = c->a; tv[b].dr = c->b; tv[b].p = tv[b].am = 0; tv[b].f = c->v[0]; tv[b].ik = fm_expf(fm_logf(c->v[1] / c->v[0]) / n * 32.0f);
           tv[b].i = inc(c->v[0]); tv[b].ai = inc(c->v[5]); tv[b].e = 0; tv[b].at = (int32_t)fm_minf(.03f * SR, n * .3f) + 1; tv[b].ak = 1.0f / (float)tv[b].at; tv[b].dk = fm_expf(-6.5f / n);
           tv[b].l = c->v[3] * (.5f - .4f * c->v[4]); tv[b].r = c->v[3] * (.5f + .4f * c->v[4]); }
     } else if (c->op == C_SYL) {             /* a, b vocales; n notas en v[0..2]; v[3] duracion, v[4] volumen, v[5] garganta */
@@ -118,6 +118,30 @@ static float bcut = 500, bcut_to = 500, bcut_k, blpl, blpr;
 static struct { float snext; uint32_t k; uint8_t beat; } sq;
 static struct { uint32_t p; float f, fto, e, eto, gk; int32_t left, turn; float f2; } sub;
 
+/* distorsion de la bateria, siempre puesta, con su correccion: volumen automatico (compara la energia limpia con la
+   distorsionada, sin contar los graves, y la iguala), el nivel sigue al golpe limpio (las colas no crecen), un filtro baja los
+   agudos a medida que sube, y si la zona aspera se dispara, la frena */
+static struct { float ei, es, eo, g, dc, l1, l2, hb, he, h1, h2, pi, po, ag, el, eh, k5, kg; uint32_t n; } dv = {.ag = 1};
+static float drive_run(float s, float d)
+{
+    float a = fm_fabsf(s), y, hi, w, c = .92f - .34f * d;
+    dv.ei = fm_maxf(a, dv.ei * .9985f); dv.es = fm_maxf(a, dv.es * .99985f);
+    y = sat((s + .02f * d) * (1 + 45 * d * d)); a = fm_fabsf(y); dv.dc += (y - dv.dc) * .004f; y -= dv.dc;
+    dv.l1 += (y - dv.l1) * c; dv.l2 += (dv.l1 - dv.l2) * c; y = dv.l2;
+    dv.eo = fm_maxf(fm_fabsf(y), dv.eo * .9985f);
+    dv.g += ((fm_maxf(dv.ei, dv.es * .16f * d) + 1e-5f) / (dv.eo + 1e-3f) - dv.g) * .05f; y *= dv.g;
+    dv.hb += (y - dv.hb) * .3f; hi = y - dv.hb; dv.he = fm_maxf(fm_fabsf(hi), dv.he * .998f);
+    w = .45f * dv.ei + .05f * dv.es * d; if (dv.he > w) hi *= w / dv.he;
+    y = dv.hb + hi;
+    dv.h1 += (s - dv.h1) * .028f; a = s - dv.h1;
+    /* el "toc" agudo que la distorsion le saca al bombo: se baja solo mientras mandan los graves */
+    dv.el = fm_maxf(fm_fabsf(dv.h1), dv.el * .9992f); dv.eh = fm_maxf(fm_fabsf(a), dv.eh * .9985f);
+    w = fm_clampf((dv.el - .7f * dv.eh) / (dv.el + 1e-4f) * 2.5f, 0, 1); dv.kg += (1 - .62f * w - dv.kg) * .02f;
+    dv.k5 += (y - dv.k5) * .055f; y = dv.k5 + (y - dv.k5) * dv.kg; dv.pi += (a * a - dv.pi) * 2.5e-5f;
+    dv.h2 += (y - dv.h2) * .028f; a = y - dv.h2; dv.po += (a * a - dv.po) * 2.5e-5f;
+    if (!(dv.n++ & 63u)) dv.ag += (fm_clampf(fm_sqrtf((dv.pi + 1e-7f) / (dv.po + 1e-7f)), .3f, 1.6f) - dv.ag) * .03f;
+    return y * dv.ag;
+}
 static float hit_run(hit_t *h)               /* una muestra a 44,1 kHz de un sample a 22,05 */
 {
     float y, g = 1;
@@ -144,8 +168,8 @@ static void cut(int32_t c, int32_t steps, float v)       /* corchea c del break,
         }
     }
 }
-static void sub_note(float len, float m, float m2) { sub.f = hz(m); sub.fto = sub.f; sub.f2 = hz(m2); sub.eto = 1; sub.gk = .0009f; sub.left = (int32_t)len; sub.turn = (int32_t)(len * .45f); }
-static void tone_now(float f0, float f1, float d, float v, float pan, int t) { cmd_t c = {C_TONE, (uint8_t)t, 0, 0, 0, {f0, f1, d, v, pan, 0}}; do_cmd(&c); }
+static void sub_note(float len, float m, float m2) { if (sub.e < .05f) sub.f = hz(m); sub.fto = hz(m); sub.f2 = hz(m2); sub.eto = 1; sub.gk = .0009f; sub.left = (int32_t)len; sub.turn = (int32_t)(len * .45f); }
+static void tone_now(float f0, float f1, float d, float v, float pan, int t) { cmd_t c = {C_TONE, (uint8_t)t, 1, 0, 0, {f0, f1, d, v, pan, 0}}; do_cmd(&c); }
 static uint32_t bass_quiet;                  /* muestras desde la ultima nota tocada */
 
 static void seq_step(void)
@@ -168,10 +192,9 @@ static void seq_step(void)
         if (x == 0 || x == 10) es.hits++;
         if (c >= 2 && !air && bass_quiet > 4u * 44100u) {
             float z = 33.0f + (float)RT[(c >> 2) % 4u];
-            if (y == 0) sub_note(L * 11, z, z);
-            if (y == 14) sub_note(L * 3, z + 7, z + 7);
-            if (y == 18) sub_note(L * 10, z, z - 2);
-            if (y == 30 && c % 4u == 3) sub_note(L * 2, z + 12, z + 12);
+            /* nunca empieza junto con un bombo: si coinciden, los dos se oyen como un timbal */
+            if (y == 4) sub_note(L * 19, z, z);
+            if (y == 22) { float w = c % 4u == 3 ? z + 7 : z - 2; sub_note(L * 15, w, w); }
         }
         if (c % 8u == 3 && x == 0) es.sing++;
     }
@@ -210,7 +233,7 @@ static void eng_panic(void)
 
 static cmd_t pend[48]; static uint32_t npend;
 #define BN 256
-static float bl[BN], br[BN], brs[BN], bvo[BN];           /* mezcla izq, der; envio a la nube; voz */
+static float drb[BN], bl[BN], br[BN], brs[BN], bvo[BN];           /* mezcla izq, der; envio a la nube; voz */
 
 static void eng_block(uint32_t n)
 {
@@ -218,7 +241,7 @@ static void eng_block(uint32_t n)
     float spc = ep.space / .6f, duck;
     while (cq_r != cq_w) { cmd_t c = cq[cq_r % NCMD]; cq_r++; if (npend < 48u) pend[npend++] = c; }
     for (k = 0; k < npend;) { if (pend[k].in < (int32_t)n) { if (pend[k].op == C_FX) fx.t[pend[k].a] = pend[k].v[0]; else do_cmd(&pend[k]); if (pend[k].op == C_FX && pend[k].v[0] > 0) { if (pend[k].a == FX_ST) fx.sn = 0; if (pend[k].a == FX_SC) fx.kn = 0; if (pend[k].a == FX_GA) fx.gn = 0; } pend[k] = pend[--npend]; } else pend[k++].in -= (int32_t)n; }
-    for (i = 0; i < n; i++) bl[i] = br[i] = brs[i] = bvo[i] = 0;
+    for (i = 0; i < n; i++) drb[i] = bl[i] = br[i] = brs[i] = bvo[i] = 0;
     /* plantas */
     for (k = 0; k < NPV; k++) if (pv[k].on) {
         float e = pv[k].e, ix = pv[k].ix, l = pv[k].l, r = pv[k].r; uint32_t p = pv[k].p, q = pv[k].q; int32_t at = pv[k].at;
@@ -242,6 +265,7 @@ static void eng_block(uint32_t n)
             float s; if (!(i & 31u)) { tv[k].f *= tv[k].ik; tv[k].i = inc(tv[k].f); }
             if (tv[k].at > 0) { tv[k].at--; tv[k].e += tv[k].ak; } else tv[k].e *= tv[k].dk;
             s = (tv[k].tri ? tri(tv[k].p) : osc(tv[k].p)) * tv[k].e; tv[k].p += tv[k].i; if (tv[k].ai) { s *= (int32_t)tv[k].am < 0 ? .1f : 1; tv[k].am += tv[k].ai; }
+            if (tv[k].dr && sq.beat == 1) { drb[i] += s * (tv[k].l + tv[k].r) * .5f; continue; }
             bl[i] += s * tv[k].l; br[i] += s * tv[k].r; brs[i] += s * (tv[k].l + tv[k].r) * .3f;
         }
         if (tv[k].at <= 0 && tv[k].e < 3e-4f) tv[k].on = 0;
@@ -287,11 +311,12 @@ static void eng_block(uint32_t n)
             float s, y, b; if (sq.beat) { sq.snext -= 1; if (sq.snext <= 0) { seq_step(); sq.snext += STEP_LEN[sq.beat]; } }
             s = hit_run(&brk);
             for (k = 0; k < 3; k++) { hit_t *h = &snr[k]; if (h->left > 0) { y = hit_run(h) * h->e; if (h->wait <= 0 && h->tot - h->left > 620) h->e *= h->dk; s += y; } }
+            if (sq.beat == 1) { y = drive_run(drb[i], ep.drive); bl[i] += y; br[i] += y; brs[i] += y * .1f; } else s = drive_run(s, ep.drive);
             bcut += (bcut_to - bcut) * bcut_k; if (!(i & 31u)) cu = 1 - fm_expf(-6.2832f * bcut / SR);
             blpl += (s - blpl) * cu; blpr += (blpl - blpr) * fm_minf(1, cu * 1.6f); b = blpr * .31f;
             if (sub.left > 0) { sub.left--; if (sub.turn > 0 && --sub.turn == 0) sub.fto = sub.f2; if (sub.left < 1200) sub.eto = 0; } else sub.eto = 0;
-            sub.f += (sub.fto - sub.f) * .0006f; sub.e += (sub.eto - sub.e) * (sub.eto > 0 ? .002f : .001f); sub.p += inc(sub.f);
-            y = sat(osc(sub.p) * sub.e * 1.8f) * .034f; bl[i] += b + y; br[i] += b + y; brs[i] += b * .02f;
+            sub.f += (sub.fto - sub.f) * .0006f; sub.e += (sub.eto - sub.e) * (sub.eto > 0 ? .00012f : .0002f); sub.p += inc(sub.f);
+            y = sat(osc(sub.p) * sub.e * 1.8f) * .024f; bl[i] += b + y; br[i] += b + y; brs[i] += b * .02f;
         }
         es.next = (int32_t)sq.snext;
     } else es.next = 0;
