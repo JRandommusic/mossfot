@@ -20,7 +20,7 @@ static volatile struct {
     uint8_t bass_leg;                        /* ligada con la anterior */
     uint32_t bass_n;                         /* cambia con cada nota */
 } ep = {.space = 0.6f, .sdec = 0.45f, .tone = 0.25f, .drive = 0.68f, .glide = 0.35f, .rate = 2, .bass = -1, .reso = {130.8f, 164.8f, 440.0f}};
-static volatile struct { uint32_t hits, step, sing; int32_t next; } es;   /* lo que el motor le cuenta a la app */
+static volatile struct { uint32_t hits, step, sing, k, s, h; int32_t next; } es;   /* lo que el motor le cuenta a la app */
 
 #define NCMD 64u
 static cmd_t cq[NCMD];
@@ -189,7 +189,14 @@ static void seq_step(void)
         if (x == 0 && f == 0 && c) { bcut_to = 11000; bcut_k = .0002f; }
         if (c % 8u == 7 && x >= 12) cut(2, 1, .35f + (float)(x - 12) * .17f);
         else if (!(x & 1u)) cut(FR[c % 8u][x >> 1], 2, 1);
-        if (x == 0 || x == 10) es.hits++;
+        {   /* lo que de verdad suena en esta semicorchea del break: lo toca Mossfot */
+            static const uint8_t KS[] = {0, 2, 10, 16, 19, 26, 32, 34, 40, 42, 48, 54, 58};
+            static const uint8_t SN[] = {4, 7, 9, 11, 12, 15, 17, 20, 22, 23, 25, 28, 30, 31, 35, 36, 39, 41, 44, 45, 47, 50, 52, 55, 57, 59, 60, 61, 62, 63};
+            uint32_t e = c % 8u == 7 && x >= 12 ? 4 : FR[c % 8u][x >> 1] * 2u + (x & 1u), i;
+            for (i = 0; i < sizeof KS; i++) if (KS[i] == e) es.k++;
+            for (i = 0; i < sizeof SN; i++) if (SN[i] == e) es.s++;
+            if (!(x & 1u)) es.h++;
+        }
         if (c >= 2 && !air && bass_quiet > 4u * 44100u) {
             float z = 33.0f + (float)RT[(c >> 2) % 4u];
             /* nunca empieza junto con un bombo: si coinciden, los dos se oyen como un timbal */

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Tomas Hepner (JRNDM) */
 /* Mossfot: el jardin, la pantalla y los controles. El sonido esta en eng.h; los dibujos, en art.h. */
+#include <string.h>
 #include "art.h"
 #include "eng.h"
 #define SW 240
@@ -24,12 +25,18 @@ static uint32_t rs = 0xBADC0DEu, tk, tick_at;
 static int cur, sp, tor = -1, golpe, pum, gol_seen, sing_seen;
 static float nub, salto = -1, T;             /* nubes 0..1; hora buscada; segundos del jardin */
 static struct { float x, y; int st, t, go, dir, vu; } G = {141, 163, 0, 0, -1, 1, 0};
-enum { G_IDLE, G_WALK, G_WATER, G_SLEEP };
+enum { G_IDLE, G_WALK, G_WATER, G_SLEEP, G_DRUM };
+#define KX 141
+#define KY 163
+static float kit;                            /* la bateria: 0 bajo tierra, 1 afuera */
+static int tq[3];                            /* cuadros que faltan del golpe: bombo, caja, platillo */
+static uint32_t tq_v[3];
+static int rg = -1, rg_t;                    /* la nubecita que riega mientras el toca */
 static int q[NPL], nq;
 static struct { float x, y, a, tx, ty; int d, st, t, p, ul; } ca = {112, 138, 0, 150, 128, 1, 0, 0, -1, -1};
 enum { S_PASEA, S_VA, S_MIRA, S_SUBE, S_ARRIBA, S_BAJA };
 static struct { float x, y; int go, n, dir; } ab[2] = {{-20, 90, -1, 0, 1}, {260, 70, -1, 0, 1}};
-static struct { float x, y, v; int t; uint32_t c; } mo[40];
+static struct { float x, y, v; int t; uint32_t c; } mo[80];
 static uint32_t nmo;
 static struct { int16_t x, y, e; } dr[64];
 static uint32_t ndr;
@@ -75,7 +82,7 @@ static float filtro(void) { float v = (float)sv.knob[K_FILT] - 50; return fm_fab
 static void perillas(void) { ep.drive = .36f + .64f * (float)sv.knob[K_DRIVE] / 100; ep.filt = filtro(); ep.rate = (uint8_t)(sv.knob[K_RATE] / 20 > 4 ? 4 : sv.knob[K_RATE] / 20); ep.sdec = (float)sv.knob[K_SNARE] / 100; ep.space = (float)sv.knob[K_SPACE] / 100; ep.tone = (float)sv.knob[K_TONE] / 100; ep.glide = (float)sv.knob[K_GLIDE] / 100; }
 
 /* ------------------------------------------------------------- el jardin --- */
-static void mota(float x, float y, float v, int t, uint32_t c) { if (nmo < 40) { mo[nmo].x = x; mo[nmo].y = y; mo[nmo].v = v; mo[nmo].t = t; mo[nmo].c = c; nmo++; } }
+static void mota(float x, float y, float v, int t, uint32_t c) { if (nmo < 80) { mo[nmo].x = x; mo[nmo].y = y; mo[nmo].v = v; mo[nmo].t = t; mo[nmo].c = c; nmo++; } }
 static void suena(int i)
 {
     static const uint32_t MC[5] = {0xD9C7EC, 0xC5DD8A, 0xA9DCC0, 0xF6E2A0, 0xA9D4DC};
@@ -156,9 +163,30 @@ static void fauna(void)
     if ((h & H_LUCI) && tk % 170u == 0) { float f = nota(84, ri(6)); tono(0, f, f, 0, 2.6f, .01f, rf() * 1.6f - .8f, 0); }
     vp--; vs--; vb--;
 }
+static void bateria(void)
+{
+    uint32_t v[3] = {es.k, es.s, es.h}; int i; float a = kit;
+    for (i = 0; i < 3; i++) { tq[i]--; if (v[i] != tq_v[i]) { tq_v[i] = v[i]; tq[i] = 2; } }
+    if (ep.beat == 2 && kit <= 0) { cmd_t c = {C_THUNDER, 0, 0, 0, 0, {.012f}}; eng_cmd(c); }
+    kit = ep.beat == 2 ? mn(1, kit + 1.0f / 18) : mx(0, kit - 1.0f / 14);
+    if (kit > a || kit < a) for (i = 0; i < 8; i++) { static const uint32_t C[3] = {0xE0B48C, 0xC08A66, 0xC5DD8A}; mota(KX + (rf() - .5f) * 84, KY - 1, 1.2f + rf() * 3, 15 + ri(4), C[ri(3)]); }
+    if (G.st == G_DRUM && rg < 0) {
+        if (nq) { rg = q[0]; for (i = 1; i < nq; i++) q[i - 1] = q[i]; nq--; }
+        else { float b = .22f; for (i = 0; i < NPL; i++) if (sv.p[i].s >= 0 && sv.p[i].w < b) { b = sv.p[i].w; rg = i; } }
+        rg_t = 0; if (rg >= 0) { cmd_t c = {C_POUR, 0, 0, 0, 0, {((float)PL[rg].x - 120) / 110}}; eng_cmd(c); }
+    }
+    if (rg >= 0) { if (++rg_t > 8 && rg_t % 5 == 0) agua(rg, .17f); if (rg_t > 34 || sv.p[rg].s < 0) rg = -1; }
+}
 static void jardinero(void)
 {
     int i; G.t++;
+    if (G.st == G_DRUM) { if (ep.beat != 2) { G.st = G_IDLE; G.t = 0; } return; }
+    if (ep.beat == 2 && (G.st == G_IDLE || G.st == G_SLEEP)) {
+        float dx = KX - G.x, dy = 154 - G.y, d = dist(dx, dy); G.st = G_IDLE;
+        if (d > 3) { G.vu = 1; if (fm_fabsf(dx) > 1) G.dir = dx < 0 ? -1 : 1; G.x += dx / d * 2.4f; G.y += dy / d * 2.4f; }
+        else { G.vu = 0; G.x = KX; G.y = 154; G.dir = 1; if (kit > .8f) { G.st = G_DRUM; canta(SG_CORTA); } }
+        return;
+    }
     if (G.st == G_WATER) { if (G.t % 5 == 0) agua(G.go, .17f); if (G.t > 20) { G.st = G_IDLE; G.t = 0; G.go = -1; } return; }
     if (G.go < 0) {
         if (nq) { G.go = q[0]; for (i = 1; i < nq; i++) q[i - 1] = q[i]; nq--; }
@@ -198,7 +226,7 @@ static void paso(void)
         if (a->g >= 1 && a->w > .05f) viva += .25f;
         if (T >= pn[p] && T - ult > 1.3f) { suena(p); pn[p] = T + PER[a->s] * (1 + (float)p * .037f) / (a->g > 3 ? 1.15f : 1) * (.85f + rf() * .3f); ult = T; } }
     ep.plants = mn(1, viva); if (tk % 640u == 600 && viva > 0 && G.st != G_SLEEP) canta(SG_LARGA);
-    jardinero();
+    bateria(); jardinero();
 }
 
 /* ------------------------------------------------------------- el dibujo --- */
@@ -213,10 +241,11 @@ static void pl(int x, int y, uint32_t c, int w, int h) { px(x, y, mul(c, lz), w,
 static void mezcla(int y, int x0, int x1, uint16_t c, uint32_t a)   /* a 0..32 sobre lo que hay */
 { uint32_t s = (c | (uint32_t)c << 16) & 0x07E0F81Fu; int x; if (y < 0 || y >= SH) return; if (x0 < 0) x0 = 0; if (x1 > SW) x1 = SW; for (x = x0; x < x1; x++) { uint32_t d = cv_px[y * SW + x]; d = (d | d << 16) & 0x07E0F81Fu; d = (d + (((s - d) * a) >> 5)) & 0x07E0F81Fu; cv_px[y * SW + x] = (uint16_t)(d | d >> 16); } }
 static void ell(float cx, float cy, float rx, float ry, uint32_t c, uint32_t a) { int y, r = (int)ry + 1; uint16_t k = c565(c); for (y = -r; y <= r; y++) { float q = 1 - (float)(y * y) / (ry * ry); int w; if (q < 0) continue; w = iround(rx * fm_sqrtf(q)); mezcla(iround(cy) + y, iround(cx) - w, iround(cx) + w + 1, k, a); } }
+static int suelo = SH;                       /* los dibujos se cortan en esta fila: lo de abajo sigue bajo tierra */
 static void spr(int id, int x, int y, int flip)
 {
     const spr_t *s = &ART[id]; const uint8_t *p = ART_PX + s->o; int r;
-    for (r = 0; r < s->n; r++) { int cx = 0, yy = y + s->y0 + r; uint16_t *row = cv_px + yy * SW; int in = yy >= 0 && yy < SH;
+    for (r = 0; r < s->n; r++) { int cx = 0, yy = y + s->y0 + r; uint16_t *row = cv_px + yy * SW; int in = yy >= 0 && yy < suelo;
         for (;;) { int sk = *p++, n = *p++, i; if (sk == 255) break; cx += sk; if (in) for (i = 0; i < n; i++) { int xx = flip ? x + s->w - 1 - cx - i : x + cx + i; if (xx >= 0 && xx < SW) row[xx] = lut[p[i]]; } p += n; cx += n; } }
 }
 static int nativo;                           /* 1: la escena, en RGB565 comun; se da vuelta para la pantalla al final */
@@ -252,26 +281,40 @@ static void una_planta(int i)
 static void mossfot(void)
 {
     int a = T < boca && G.st != G_SLEEP, id, m = 2 + (int)((tk >> 1) % 3u); static const uint8_t AGU[3] = {A_m_water2, A_m_water4, A_m_water2};
-    if (G.st == G_SLEEP) id = A_m_sleep; else if (G.st == G_WATER) id = a ? AGU[m - 2] : A_m_water0; else if (a) id = A_m_sing2 + m - 2; else if ((G.st == G_WALK || G.vu) && (tk >> 1 & 1u)) id = A_m_idle1; else id = tk % 46u < 2 ? A_m_blink : A_m_idle0;
-    ell(G.x, G.y, 13, 3, mul(0x2B4A3C, lz), 32); spr(id, iround(G.x) - (G.dir > 0 ? 30 : 34), iround(G.y) - 72 + (pum > 0 ? 2 : 0), G.dir < 0);
+    if (G.st == G_DRUM) id = A_m_drum0a + ((tq[1] > 0) + 2 * (tq[2] > 0)) * 2 + a; else if (G.st == G_SLEEP) id = A_m_sleep; else if (G.st == G_WATER) id = a ? AGU[m - 2] : A_m_water0; else if (a) id = A_m_sing2 + m - 2; else if ((G.st == G_WALK || G.vu) && (tk >> 1 & 1u)) id = A_m_idle1; else id = tk % 46u < 2 ? A_m_blink : A_m_idle0;
+    ell(G.x, G.y, 13, 3, mul(0x2B4A3C, lz), 32); spr(id, iround(G.x) - (G.dir > 0 ? 30 : 34), iround(G.y) - 72 + ((G.st == G_DRUM ? tq[0] : pum) > 0 ? 2 : 0), G.dir < 0);
     if (G.st == G_SLEEP) letras("Z", iround(G.x) + G.dir * 20, iround(G.y) - 28 - (int)((tk >> 2) % 6u), mul(0xEFE3C6, lz));
     if (G.st == G_WATER) { int k; for (k = 0; k < 5; k++) pl(iround(G.x) + G.dir * (29 + k % 3 * 2), iround(G.y) - 28 + (int)((tk * 3 + (uint32_t)k * 5) % 26u), k & 1 ? 0xA9D4DC : 0x6FA9BD, 1, 3); }
+}
+static void la_bateria(void)
+{
+    float e = 1 - (1 - kit) * (1 - kit), m = mn(1, kit * 3); int h = iround(e * 46);
+    ell(KX, KY + 1, 40 * m, 4, mul(0x3B2A30, lz), 32); ell(KX, KY, 38 * m, 3, mul(0x6B4A44, lz), 32);
+    if (h > 0) { suelo = KY + 3; spr(A_k_00 + (tq[0] > 0) * 2 + (tq[2] > 0), KX - 42 + (kit < 1 ? (tk & 1u ? 1 : -1) : 0), KY + 3 - h, 0); suelo = SH; }
+}
+static void nubecita(void)
+{
+    static const int8_t N[4][3] = {{0, 1, 9}, {-6, 0, 6}, {6, 0, 6}, {0, -3, 7}}; static const uint32_t C[4] = {0x5F6C80, 0x8391A3, 0x8391A3, 0xA5B2BD};
+    int i, x, y; float u; if (rg < 0) return;
+    x = PL[rg].x; y = PL[rg].y - 62; u = mn(1, mn((float)rg_t / 8, (float)(35 - rg_t) / 6)); if (u <= .1f) return;
+    for (i = 0; i < 4; i++) ell((float)(x + N[i][0]), (float)(y + N[i][1]), (float)N[i][2] * u, (float)N[i][2] * .6f * u, mul(C[i], lz), 32);
+    if (rg_t > 8) for (i = 0; i < 6; i++) pl(x - 8 + i * 3, y + 6 + (int)((tk * 4 + (uint32_t)i * 13) % 50u), i & 1 ? 0xA9D4DC : 0x6FA9BD, 1, 4);
 }
 static void bicho(int id, float x, float y, int d) { spr(id, iround(x) - 13, iround(y) - 22, d < 0); }
 static void escena(void)
 {
-    uint32_t c[5], m; int h = hay(), i, j, k, o[NPL + 2], n = 0; float oy[NPL + 2];
+    uint32_t c[5], m; int h = hay(), i, j, k, o[NPL + 3], n = 0; float oy[NPL + 3];
     cv_begin(SW, SH, 0); nativo = 1; luz(sv.hora, c, &m); cielo(c); nubes(c);
     lz = mez(m, mez(m, 0x5D6F8C, .7f), nub * .6f); mk_lut(lz, 0, 0); spr(A_back, 0, 0, 0);
     if (h & H_BUHO) bicho(A_c_buho0 + (vb > 0 || tk % 50u < 3), 45, 57, 1); else if (h & H_PAJ) bicho(A_c_pajaro0 + (vp > 0 && (tk & 2u)), 45, 57, 1);
     if (golpe > 0) { ell(40, 90, 7, 7, mul(0x5D5364, lz), 32); ell(40, 90, 3, 3, mul(0xB597CF, lz), 32); }
     for (i = -1; i < 2; i += 2) for (j = -1; j < 2; j += 2) { pl(PL[cur].x + i * 14 - (i > 0 ? 3 : 0), PL[cur].y + j * 6, 0xF6E2A0, 4, 1); pl(PL[cur].x + i * 14, PL[cur].y + j * 6 - (j > 0 ? 2 : 0), 0xF6E2A0, 1, 3); }
     for (i = 0; i < NPL; i++) if (sv.p[i].s >= 0) { o[n] = i; oy[n++] = PL[i].y; }
-    o[n] = -1; oy[n++] = G.y; o[n] = -2; oy[n++] = ca.y + .5f;
+    o[n] = -1; oy[n++] = G.y; o[n] = -2; oy[n++] = ca.y + .5f; if (kit > 0) { o[n] = -3; oy[n++] = KY; }
     for (i = 1; i < n; i++) for (j = i; j > 0 && oy[j - 1] > oy[j]; j--) { float t = oy[j]; oy[j] = oy[j - 1]; oy[j - 1] = t; k = o[j]; o[j] = o[j - 1]; o[j - 1] = k; }
-    for (i = 0; i < n; i++) if (o[i] >= 0) una_planta(o[i]); else if (o[i] == -1) mossfot();
+    for (i = 0; i < n; i++) if (o[i] >= 0) una_planta(o[i]); else if (o[i] == -1) mossfot(); else if (o[i] == -3) la_bateria();
         else { int f = ca.st == S_MIRA || ca.st == S_ARRIBA ? 0 : (int)(tk >> 3 & 1u); if (ca.st >= S_SUBE) spr((ca.st == S_BAJA ? A_t_down0 : A_t_up0) + (f ? A_t_up1 - A_t_up0 : 0), iround(ca.x) - 7, iround(ca.y - ca.a) - 21, 0); else bicho(A_c_caracol0 + f, ca.x, ca.y, ca.d); }
-    spr(A_front, 0, 0, 0);
+    nubecita(); spr(A_front, 0, 0, 0);
     { int y = 179 + (pum > 0); ell(132, (float)y + 3, 14, 5, mul(0x1D3634, lz), 32); ell(132, (float)y, 13, 5, mul(0x5A3B34, lz), 32); pl(121, y - 6, 0x8C5A41, 22, 6); pl(121, y - 6, 0xB38055, 22, 1); ell(143, (float)y - 2, 3.5f, 5, mul(0xD9B194, lz), 32); ell(143, (float)y - 2, 2, 3, mul(pum > 0 ? 0xF6E2A0 : 0x4C3638, lz), 32); pl(126, y - 4, 0x2B1D22, 10, 2); }
     if (h & H_SAPO) bicho(A_c_sapo0 + (vs > 0), 70, 185, 1);
     if (h & H_MARI) bicho(A_c_mariposa0 + (int)(tk >> 1 & 1u), mxx(), mxy(), 1);
@@ -346,6 +389,7 @@ void app_init(void)
     for (i = 0; ok && i < NPL; i++) if (sv.p[i].s < -1 || sv.p[i].s > 4 || !(sv.p[i].g >= 0 && sv.p[i].g <= 4) || !(sv.p[i].w >= 0 && sv.p[i].w <= 1)) ok = 0;
     for (i = 0; ok && i < 8; i++) if (sv.knob[i] > 100) ok = 0;
     if (!ok) nuevo();
+    kit = 0; rg = -1; for (i = 0; i < 3; i++) tq[i] = 0;
     cur = sp = 0; tor = -1; T = 0; ult = -9; boca = 0;
     for (i = 0; i < NPL; i++) pn[i] = .4f + (float)i * 2.6f;
     eng_init(); perillas();
@@ -370,6 +414,6 @@ void app_frame(void)
 int app_expect(const char *w, int *got)
 {
     int i, n = 0; for (i = 0; i < NPL; i++) n += sv.p[i].s >= 0;
-    if (!strcmp(w, "plants")) *got = n; else if (!strcmp(w, "beat")) *got = ep.beat; else if (!strcmp(w, "phase")) *got = fase(); else if (!strcmp(w, "storm")) *got = tor; else if (!strcmp(w, "bass")) *got = ep.bass; else if (!strcmp(w, "growth")) *got = (int)(sv.p[cur].g * 10); else if (!strcmp(w, "drift")) *got = fxon[5]; else return 0;
+    if (!strcmp(w, "plants")) *got = n; else if (!strcmp(w, "drummer")) *got = G.st == G_DRUM; else if (!strcmp(w, "kit")) *got = (int)(kit * 100 + .5f); else if (!strcmp(w, "water")) *got = sv.p[cur].s < 0 ? -1 : (int)(sv.p[cur].w * 100); else if (!strcmp(w, "beat")) *got = ep.beat; else if (!strcmp(w, "phase")) *got = fase(); else if (!strcmp(w, "storm")) *got = tor; else if (!strcmp(w, "bass")) *got = ep.bass; else if (!strcmp(w, "growth")) *got = (int)(sv.p[cur].g * 10); else if (!strcmp(w, "drift")) *got = fxon[5]; else return 0;
     return 1;
 }

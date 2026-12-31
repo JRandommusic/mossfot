@@ -8,6 +8,7 @@ JS = """()=>{const S=[],add=(n,c)=>{const g=c.getContext('2d'),d=g.getImageData(
 const[A,B]=escena();add('back',A);add('front',B);
 for(let s=0;s<5;s++)for(let k=1;k<5;k++){for(let w=0;w<3;w++)add(`p${s}${k}${w}`,spr(s,k,w,false));add(`d${s}${k}`,spr(s,k,1,true))}
 for(const[n,...a]of[['idle0','idle',0,0,0,1],['idle1','idle',1,0,0,1],['blink','idle',0,0,1,1],['sing2','idle',0,2,0,1],['sing3','idle',0,3,0,1],['sing4','idle',0,4,0,1],['water0','water',0,0,0,1],['water2','water',0,2,0,1],['water4','water',0,4,0,1],['sleep','sleep',0,0,0,1]])add('m_'+n,bicho(...a));
+for(let a=0;a<4;a++)for(const o of[0,3])add('m_drum'+a+(o?'b':'a'),bicho('drum',a,o,0,1));for(const k of[0,1])for(const h of[0,1])add('k_'+k+h,bateriaD(k,h));
 for(const t of['abeja','mariposa','caracol','sapo','buho','pajaro'])for(const f of[0,1])add('c_'+t+f,bichito(t,f,1));
 for(const f of[0,1])for(const b of[false,true])add('t_'+(b?'down':'up')+f,trepa(f,b));
 for(let i=0;i<7;i++)add('n_'+i,nube(i));return{S,PL,NUB,CLAVE,F,EST}}"""

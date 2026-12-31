@@ -12,7 +12,7 @@ A generative ambient garden for the M-VAVE FM-1. By JRNDM. GPL-3.0-only.
 | HOME | Plant. Hold: remove |
 | ARP | Water |
 | SEQ | Sing |
-| PLAY | Beat: off, slow, jungle |
+| PLAY | Beat: off, slow, jungle. With jungle, a drum kit grows out of the ground and Mossfot plays it |
 | REC | Rain |
 | FX SEL ENV LFO EDIT GLO | Stutter, scratch, resonate, wash, gate, drift. Tap to latch, hold to play |
 | KNOB 1-4 | Filter, rate, snare decay, space |

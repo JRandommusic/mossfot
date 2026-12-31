@@ -1,0 +1,29 @@
+# la bateria sale de la tierra con el jungle, Mossfot la toca, riega con la nube y se hunde al apagar
+wait 600
+tap HOME
+wait 9000
+expect kit 0
+expect drummer 0
+tap PLAY
+wait 1500
+expect kit 0
+tap PLAY
+wait 700
+shot kit_sale.png
+wait 5000
+expect kit 100
+expect drummer 1
+shot kit_toca.png
+wait 170
+shot kit_toca2.png
+tap ARP
+wait 1700
+shot kit_nube.png
+wait 2500
+expect drummer 1
+tap PLAY
+wait 600
+shot kit_baja.png
+wait 1500
+expect kit 0
+expect drummer 0
